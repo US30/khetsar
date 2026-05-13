@@ -1,0 +1,49 @@
+seg_checkpoint: checkpoints/seg/best.ckpt
+yield_checkpoint: checkpoints/yield/best.ckpt
+change_checkpoint: checkpoints/seg/best.ckpt   # shares backbone
+
+output_dir: reports/metrics/
+
+# Evaluation splits
+splits: [val, test]
+holdout_state: karnataka   # geographic generalisation test
+
+# Segmentation metrics
+seg_metrics:
+  - mIoU
+  - F1_macro
+  - per_class_IoU
+  - per_class_F1
+  - confusion_matrix
+  - boundary_F1       # thin-boundary metric for field borders
+
+# Yield metrics
+yield_metrics:
+  - MAE
+  - RMSE
+  - R2
+  - MAPE
+  - ECE              # calibration
+  - CI_coverage_90   # % of ground-truth within 90% CI
+
+# Change detection metrics
+change_metrics:
+  - binary_F1
+  - type_accuracy
+  - kappa
+
+# Ablation matrix (all combinations trained + evaluated)
+ablations:
+  - name: no_mae_pretrain
+    override: "model.mae_checkpoint=null"
+  - name: s2_only
+    override: "data.channels=s2_only"
+  - name: s1_only
+    override: "data.channels=s1_only"
+  - name: single_date
+    override: "model.single_date=true"
+  - name: holdout_karnataka
+    override: "data.holdout_state=karnataka"
+
+batch_size: 8
+num_workers: 4

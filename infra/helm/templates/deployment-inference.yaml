@@ -1,0 +1,62 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-inference
+  labels:
+    app: {{ .Release.Name }}-inference
+spec:
+  replicas: {{ .Values.replicaCount.inference }}
+  selector:
+    matchLabels:
+      app: {{ .Release.Name }}-inference
+  template:
+    metadata:
+      labels:
+        app: {{ .Release.Name }}-inference
+    spec:
+      runtimeClassName: {{ if .Values.gpu.enabled }}{{ .Values.gpu.runtimeClass }}{{ end }}
+      containers:
+        - name: inference
+          image: {{ .Values.image.registry }}/{{ .Values.image.repository }}-inference:{{ .Values.image.tag }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - containerPort: 8001
+          envFrom:
+            - configMapRef:
+                name: {{ .Release.Name }}-config
+            - secretRef:
+                name: {{ .Release.Name }}-secrets
+          resources:
+            requests:
+              cpu: {{ .Values.resources.inference.requests.cpu }}
+              memory: {{ .Values.resources.inference.requests.memory }}
+            limits:
+              cpu: {{ .Values.resources.inference.limits.cpu }}
+              memory: {{ .Values.resources.inference.limits.memory }}
+              {{ if .Values.gpu.enabled }}nvidia.com/gpu: 1{{ end }}
+          volumeMounts:
+            - name: checkpoints
+              mountPath: /app/checkpoints
+              readOnly: true
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 8001
+            initialDelaySeconds: 30
+            periodSeconds: 20
+      volumes:
+        - name: checkpoints
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-checkpoints-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-inference-svc
+spec:
+  selector:
+    app: {{ .Release.Name }}-inference
+  ports:
+    - port: {{ .Values.service.inference.port }}
+      targetPort: 8001
+  type: {{ .Values.service.inference.type }}

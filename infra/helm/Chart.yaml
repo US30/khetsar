@@ -1,0 +1,9 @@
+apiVersion: v2
+name: khetsar
+description: Multi-modal Earth Observation platform for Indian agriculture
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords: [khetsar, satellite, agriculture, mlops, geospatial]
+maintainers:
+  - name: khetsar-team

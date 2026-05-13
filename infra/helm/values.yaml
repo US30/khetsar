@@ -1,0 +1,80 @@
+replicaCount:
+  api: 2
+  worker: 1
+  inference: 1
+
+image:
+  registry: ghcr.io
+  repository: yourusername/khetsar
+  pullPolicy: IfNotPresent
+  tag: "latest"
+
+env:
+  POSTGRES_HOST: "postgres-svc"
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: "khetsar"
+  POSTGRES_USER: "khetsar"
+  REDIS_URL: "redis://redis-svc:6379/0"
+  CELERY_BROKER_URL: "redis://redis-svc:6379/1"
+  MINIO_ENDPOINT: "minio-svc:9000"
+  MLFLOW_TRACKING_URI: "http://mlflow-svc:5000"
+
+secrets:
+  postgresPassword: "change_me_in_prod"
+  minioAccessKey: "khetsar_admin"
+  minioSecretKey: "change_me_in_prod"
+  sentinelhubClientId: ""
+  sentinelhubClientSecret: ""
+  wandbApiKey: ""
+  apiSecretKey: "change_me_in_prod"
+
+service:
+  api:
+    type: ClusterIP
+    port: 8000
+  inference:
+    type: ClusterIP
+    port: 8001
+  web:
+    type: ClusterIP
+    port: 3000
+
+ingress:
+  enabled: true
+  className: "nginx"
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
+  hosts:
+    - host: khetsar.local
+      paths:
+        - path: /api
+          pathType: Prefix
+          service: api
+        - path: /
+          pathType: Prefix
+          service: web
+
+resources:
+  api:
+    requests: { cpu: "250m", memory: "512Mi" }
+    limits: { cpu: "1", memory: "1Gi" }
+  worker:
+    requests: { cpu: "500m", memory: "2Gi" }
+    limits: { cpu: "2", memory: "4Gi" }
+  inference:
+    requests: { cpu: "500m", memory: "2Gi", "nvidia.com/gpu": "1" }
+    limits: { cpu: "2", memory: "8Gi", "nvidia.com/gpu": "1" }
+
+persistence:
+  checkpoints:
+    enabled: true
+    size: 50Gi
+    storageClass: "local-path"
+  data:
+    enabled: true
+    size: 500Gi
+    storageClass: "local-path"
+
+gpu:
+  enabled: true
+  runtimeClass: "nvidia"

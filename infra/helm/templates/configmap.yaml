@@ -1,0 +1,37 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-config
+data:
+  POSTGRES_HOST: {{ .Values.env.POSTGRES_HOST | quote }}
+  POSTGRES_PORT: {{ .Values.env.POSTGRES_PORT | quote }}
+  POSTGRES_DB: {{ .Values.env.POSTGRES_DB | quote }}
+  POSTGRES_USER: {{ .Values.env.POSTGRES_USER | quote }}
+  REDIS_URL: {{ .Values.env.REDIS_URL | quote }}
+  CELERY_BROKER_URL: {{ .Values.env.CELERY_BROKER_URL | quote }}
+  CELERY_RESULT_BACKEND: {{ printf "redis://%s-redis-svc:6379/2" .Release.Name | quote }}
+  MINIO_ENDPOINT: {{ .Values.env.MINIO_ENDPOINT | quote }}
+  MINIO_SECURE: "false"
+  MINIO_BUCKET_TILES: "sentinel-tiles"
+  MINIO_BUCKET_CHECKPOINTS: "model-checkpoints"
+  MINIO_BUCKET_REPORTS: "reports"
+  MLFLOW_TRACKING_URI: {{ .Values.env.MLFLOW_TRACKING_URI | quote }}
+  DATABASE_URL: {{ printf "postgresql://%s:%s@%s:%s/%s" .Values.env.POSTGRES_USER "$(POSTGRES_PASSWORD)" .Values.env.POSTGRES_HOST .Values.env.POSTGRES_PORT .Values.env.POSTGRES_DB | quote }}
+  CUDA_VISIBLE_DEVICES: "0"
+  RAY_SERVE_PORT: "8001"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Release.Name }}-secrets
+type: Opaque
+stringData:
+  POSTGRES_PASSWORD: {{ .Values.secrets.postgresPassword | quote }}
+  MINIO_ACCESS_KEY: {{ .Values.secrets.minioAccessKey | quote }}
+  MINIO_SECRET_KEY: {{ .Values.secrets.minioSecretKey | quote }}
+  AWS_ACCESS_KEY_ID: {{ .Values.secrets.minioAccessKey | quote }}
+  AWS_SECRET_ACCESS_KEY: {{ .Values.secrets.minioSecretKey | quote }}
+  SENTINELHUB_CLIENT_ID: {{ .Values.secrets.sentinelhubClientId | quote }}
+  SENTINELHUB_CLIENT_SECRET: {{ .Values.secrets.sentinelhubClientSecret | quote }}
+  WANDB_API_KEY: {{ .Values.secrets.wandbApiKey | quote }}
+  API_SECRET_KEY: {{ .Values.secrets.apiSecretKey | quote }}
