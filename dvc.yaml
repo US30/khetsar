@@ -1,0 +1,117 @@
+stages:
+  fetch_sentinel2:
+    cmd: python -m services.ingestion.cli fetch --sensor S2 --config configs/data/aoi_india.yaml
+    deps:
+      - services/ingestion/
+      - configs/data/aoi_india.yaml
+    params:
+      - configs/data/aoi_india.yaml:
+          - aois
+          - date_ranges
+          - max_cloud_pct
+    outs:
+      - data/raw/sentinel2/:
+          cache: true
+          persist: true
+
+  fetch_sentinel1:
+    cmd: python -m services.ingestion.cli fetch --sensor S1 --config configs/data/aoi_india.yaml
+    deps:
+      - services/ingestion/
+      - configs/data/aoi_india.yaml
+    outs:
+      - data/raw/sentinel1/:
+          cache: true
+          persist: true
+
+  tile_and_filter:
+    cmd: python scripts/tile_and_filter.py --config configs/data/tiling.yaml
+    deps:
+      - data/raw/sentinel2/
+      - data/raw/sentinel1/
+      - scripts/tile_and_filter.py
+      - configs/data/tiling.yaml
+    outs:
+      - data/processed/tiles/:
+          cache: true
+
+  prepare_labels:
+    cmd: python scripts/prepare_labels.py --config configs/data/labels.yaml
+    deps:
+      - data/processed/tiles/
+      - scripts/prepare_labels.py
+      - configs/data/labels.yaml
+    outs:
+      - data/processed/labels/:
+          cache: true
+
+  train_mae:
+    cmd: python -m ml.train.cli fit --config configs/train/mae_pretrain.yaml
+    deps:
+      - data/processed/tiles/
+      - ml/models/mae.py
+      - ml/train/mae_module.py
+      - configs/train/mae_pretrain.yaml
+    outs:
+      - checkpoints/mae/:
+          cache: true
+    metrics:
+      - reports/metrics/mae_pretrain.json:
+          cache: false
+
+  finetune_seg:
+    cmd: python -m ml.train.cli fit --config configs/train/seg_finetune.yaml
+    deps:
+      - checkpoints/mae/
+      - data/processed/tiles/
+      - data/processed/labels/
+      - ml/models/utae.py
+      - ml/train/seg_module.py
+      - configs/train/seg_finetune.yaml
+    outs:
+      - checkpoints/seg/:
+          cache: true
+    metrics:
+      - reports/metrics/seg_finetune.json:
+          cache: false
+
+  train_yield:
+    cmd: python -m ml.train.cli fit --config configs/train/yield_head.yaml
+    deps:
+      - checkpoints/seg/
+      - data/processed/labels/
+      - ml/models/yield_head.py
+      - configs/train/yield_head.yaml
+    outs:
+      - checkpoints/yield/:
+          cache: true
+    metrics:
+      - reports/metrics/yield.json:
+          cache: false
+
+  export_onnx:
+    cmd: python -m ml.export.export_onnx --checkpoint checkpoints/seg/best.ckpt --out-dir checkpoints/onnx/
+    deps:
+      - checkpoints/seg/
+      - ml/export/export_onnx.py
+    outs:
+      - checkpoints/onnx/:
+          cache: true
+    metrics:
+      - reports/metrics/latency.json:
+          cache: false
+
+  evaluate:
+    cmd: python scripts/evaluate.py --config configs/train/eval.yaml
+    deps:
+      - checkpoints/seg/
+      - checkpoints/yield/
+      - data/processed/labels/
+      - scripts/evaluate.py
+    metrics:
+      - reports/metrics/eval_final.json:
+          cache: false
+    plots:
+      - reports/plots/confusion_matrix.png
+      - reports/plots/calibration_curve.png
+      - reports/plots/pr_curve.png

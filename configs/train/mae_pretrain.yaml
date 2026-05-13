@@ -1,0 +1,59 @@
+# ── MAE Pretraining Config ─────────────────────────────────────────────────────
+model:
+  class_path: ml.train.mae_module.MAEPretrainModule
+  init_args:
+    arch: vit_small          # vit_tiny if VRAM tight
+    mask_ratio: 0.75
+    base_lr: 1.5e-4
+    weight_decay: 0.05
+    warmup_epochs: 10
+    max_epochs: 200
+    img_size: 224
+
+data:
+  class_path: ml.data.datamodule.SentinelDataModule
+  init_args:
+    mode: pretrain
+    zarr_path: data/processed/tiles/tiles.zarr
+    batch_size: 16
+    num_workers: 4
+    val_fraction: 0.02
+    img_size: 224
+
+trainer:
+  max_epochs: 200
+  accelerator: gpu
+  devices: 1
+  precision: 16-mixed          # AMP — critical for 8 GB VRAM
+  accumulate_grad_batches: 4   # effective batch = 64
+  gradient_clip_val: 1.0
+  log_every_n_steps: 50
+  val_check_interval: 0.25
+  enable_checkpointing: true
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args:
+        dirpath: checkpoints/mae
+        filename: "mae-{epoch:04d}-{val/mae_loss:.4f}"
+        monitor: val/mae_loss
+        mode: min
+        save_top_k: 3
+        save_last: true
+    - class_path: lightning.pytorch.callbacks.LearningRateMonitor
+      init_args:
+        logging_interval: step
+    - class_path: lightning.pytorch.callbacks.EarlyStopping
+      init_args:
+        monitor: val/mae_loss
+        patience: 30
+        mode: min
+  logger:
+    - class_path: lightning.pytorch.loggers.WandbLogger
+      init_args:
+        project: khetsar
+        name: mae_pretrain_vit_small
+        tags: [mae, pretrain, sentinel]
+    - class_path: lightning.pytorch.loggers.MLFlowLogger
+      init_args:
+        experiment_name: khetsar_mae
+        tracking_uri: ${oc.env:MLFLOW_TRACKING_URI,http://localhost:5000}

@@ -1,0 +1,56 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+*.so
+
+# Env
+.env
+.env.local
+.env.*.local
+
+# Data / models (tracked by DVC)
+data/
+checkpoints/
+*.ckpt
+*.pt
+*.onnx
+*.trt
+*.pth
+
+# MLflow / W&B
+mlruns/
+wandb/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# OS
+.DS_Store
+Thumbs.db
+
+# DVC
+/tmp/
+.dvc/cache/
+
+# Reports (generated)
+reports/generated/
+reports/*.pdf
+
+# Node
+apps/web/node_modules/
+apps/web/.next/
+apps/web/out/
+
+# Helm secrets
+infra/helm/secrets.yaml
