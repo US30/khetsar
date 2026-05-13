@@ -1,0 +1,264 @@
+===============================================================
+  KhetSAR — How to Run
+  Multi-Modal Satellite Crop Monitoring Platform
+===============================================================
+
+HARDWARE REQUIRED
+  GPU  : NVIDIA RTX 2070 Super (8 GB VRAM) or better
+  CPU  : Ryzen 7 3700X or equivalent
+  RAM  : 16 GB minimum
+  DISK : 100 GB free (500 GB for full dataset)
+  OS   : Windows 10/11 with WSL2 (Ubuntu 24.04) OR native Linux
+
+---------------------------------------------------------------
+STEP 0 — ONE-TIME SETUP (Windows)
+---------------------------------------------------------------
+Read WINDOWS_SETUP.md for full WSL2 + CUDA + Docker GPU setup.
+
+Short version:
+  1. wsl --install -d Ubuntu-24.04          (PowerShell, as Admin)
+  2. Install Docker Desktop + enable WSL2 backend + GPU
+  3. Install NVIDIA Container Toolkit in WSL2
+  4. Install Python 3.11 + Node.js 20 in WSL2
+  5. sudo apt install -y gdal-bin libgdal-dev libpq-dev
+
+All remaining commands run INSIDE WSL2 Ubuntu terminal.
+
+---------------------------------------------------------------
+STEP 1 — CLONE AND CONFIGURE
+---------------------------------------------------------------
+  git clone https://github.com/US30/khetsar.git
+  cd khetsar
+  cp .env.example .env
+
+Edit .env and fill in:
+  SENTINELHUB_CLIENT_ID      → free at sentinelhub.com (sign up)
+  SENTINELHUB_CLIENT_SECRET  → same account
+  WANDB_API_KEY              → free at wandb.ai (optional)
+  Change all *_PASSWORD and *_SECRET fields from defaults
+
+---------------------------------------------------------------
+STEP 2 — INSTALL PYTHON DEPENDENCIES
+---------------------------------------------------------------
+  python3.11 -m venv ~/.venvs/khetsar
+  source ~/.venvs/khetsar/bin/activate
+
+  # PyTorch with CUDA 12.1
+  pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
+
+  # Project dependencies
+  pip install -e ".[dev]"
+
+---------------------------------------------------------------
+STEP 3 — START DOCKER SERVICES
+---------------------------------------------------------------
+  make up
+
+  # Wait 30 seconds, then verify:
+  curl http://localhost:8000/api/v1/health
+  # Expected: {"status":"ok",...}
+
+  Services started:
+    PostgreSQL + PostGIS  → localhost:5432
+    Redis                 → localhost:6379
+    MinIO (S3)            → localhost:9000  console: localhost:9001
+    MLflow                → localhost:5000
+    Prometheus            → localhost:9090
+    Grafana               → localhost:3001  (admin / see .env)
+    FastAPI               → localhost:8000/docs
+    Celery worker         → background
+    Ray Serve             → localhost:8001
+
+---------------------------------------------------------------
+STEP 4 — DATABASE MIGRATION
+---------------------------------------------------------------
+  make db-migrate
+
+---------------------------------------------------------------
+STEP 5 — START WEB FRONTEND
+---------------------------------------------------------------
+  cd apps/web
+  npm install
+  npm run dev
+
+  Open http://localhost:3000 in browser.
+
+---------------------------------------------------------------
+STEP 6 — FETCH SATELLITE DATA (Week 2, ~few hours)
+---------------------------------------------------------------
+  # Dry run first to check credentials
+  python -m services.ingestion.cli fetch \
+    --config configs/data/aoi_india.yaml \
+    --dry-run
+
+  # Real fetch (Punjab subset, ~50k tiles to start)
+  python -m services.ingestion.cli fetch \
+    --config configs/data/aoi_india.yaml \
+    --sensor both \
+    --max-tiles 50000
+
+---------------------------------------------------------------
+STEP 7 — TRAIN MAE (Week 3-4, ~4-5 days on RTX 2070 Super)
+---------------------------------------------------------------
+  make train-mae
+
+  Monitor at:
+    MLflow  → http://localhost:5000  (experiment: khetsar_mae)
+    W&B     → https://wandb.ai/<your_entity>/khetsar
+
+  Checkpoint saved every 25 epochs to: checkpoints/mae/
+
+---------------------------------------------------------------
+STEP 8 — FINE-TUNE SEGMENTATION (Week 6, ~12-18 hours)
+---------------------------------------------------------------
+  make train-seg
+
+  Monitor: MLflow experiment khetsar_seg
+  Best checkpoint: checkpoints/seg/best.ckpt
+
+---------------------------------------------------------------
+STEP 9 — TRAIN YIELD HEAD (Week 8, ~2 hours)
+---------------------------------------------------------------
+  # Download district yield data first:
+  # data.gov.in → search "district wise crop production"
+  # Save as data/raw/district_yields.csv with columns:
+  # district, season, year, crop_class, yield_kg_ha
+
+  make train-yield
+
+---------------------------------------------------------------
+STEP 10 — EXPORT TO ONNX + BENCHMARK
+---------------------------------------------------------------
+  make export-onnx RUN_ID=<mlflow_run_id>
+  make bench
+
+  Expected results on RTX 2070 Super:
+    PyTorch FP32   → ~142 ms/tile
+    ONNX FP32      → ~71  ms/tile
+    ONNX FP16      → ~38  ms/tile
+    TensorRT FP16  → ~21  ms/tile
+
+---------------------------------------------------------------
+STEP 11 — RUN FULL DVC PIPELINE (reproducible)
+---------------------------------------------------------------
+  dvc init
+  dvc remote add -d minio s3://model-checkpoints/dvc-cache
+  dvc remote modify minio endpointurl http://localhost:9000
+  dvc remote modify minio access_key_id khetsar_admin
+  dvc remote modify minio secret_access_key <from .env>
+
+  dvc repro   # runs all pipeline stages in order
+
+---------------------------------------------------------------
+STEP 12 — END-TO-END DEMO TEST
+---------------------------------------------------------------
+  # Submit an inference job via API
+  curl -X POST http://localhost:8000/api/v1/jobs/infer \
+    -H "Content-Type: application/json" \
+    -d '{
+      "bbox": {
+        "min_lon": 75.5, "min_lat": 30.5,
+        "max_lon": 75.8, "max_lat": 30.8
+      },
+      "season": "rabi",
+      "year": 2024,
+      "include_yield": true,
+      "include_change": false
+    }'
+
+  # Poll job status (replace <job_id>)
+  curl http://localhost:8000/api/v1/jobs/<job_id>
+
+  # Or use the web app at http://localhost:3000:
+  #   1. Click "Draw AOI on map"
+  #   2. Draw a polygon over Punjab
+  #   3. Select season + year
+  #   4. Click "Run Analysis"
+  #   5. Wait ~60-90 seconds for results
+  #   6. Download PDF report
+
+---------------------------------------------------------------
+STEP 13 — K8S DEPLOY (optional, k3s or kind)
+---------------------------------------------------------------
+  # Install k3s (single-node)
+  curl -sfL https://get.k3s.io | sh -
+
+  # Deploy via Helm
+  make k3s-apply
+
+  # Or with kind:
+  kind create cluster --name khetsar
+  helm upgrade --install khetsar ./infra/helm \
+    --namespace khetsar --create-namespace \
+    --values infra/helm/values.yaml
+
+---------------------------------------------------------------
+USEFUL COMMANDS
+---------------------------------------------------------------
+  make up          Start all Docker services
+  make down        Stop all services
+  make logs        Follow all logs
+  make lint        Run ruff + mypy
+  make test        Run full test suite
+  make smoke       1-epoch smoke test (CI check, CPU)
+  make ablate      Run all ablation experiments
+  make mlflow-ui   Open MLflow in browser
+  make bench       Latency benchmark (pytorch/onnx/trt)
+
+---------------------------------------------------------------
+TROUBLESHOOTING
+---------------------------------------------------------------
+  Problem: CUDA out of memory
+  Fix:     In configs/train/mae_pretrain.yaml, set batch_size: 8
+           Add PYTORCH_CUDA_ALLOC_CONF=max_split_size_mb:256 to .env
+
+  Problem: docker: could not select device driver "nvidia"
+  Fix:     sudo nvidia-ctk runtime configure --runtime=docker
+           sudo systemctl restart docker
+
+  Problem: No S2 scenes found
+  Fix:     Check SENTINELHUB_CLIENT_ID/SECRET in .env
+           Or increase max_cloud_pct in configs/data/aoi_india.yaml
+
+  Problem: WeasyPrint PDF fails on Windows
+  Fix:     Reports saved as .html instead (auto-fallback)
+           Install GTK for Windows if PDF needed natively
+
+  Problem: MinIO connection refused
+  Fix:     docker compose ps  (check minio container running)
+           docker compose logs minio
+
+---------------------------------------------------------------
+PROJECT STRUCTURE SUMMARY
+---------------------------------------------------------------
+  ml/models/       MAE, U-TAE, yield head, change detection
+  ml/train/        Lightning training modules
+  ml/data/         Datasets + datamodules
+  ml/export/       ONNX export + latency benchmark
+  services/
+    ingestion/     Sentinel-1/2 fetcher
+    worker/        Celery async jobs
+    inference/     Ray Serve GPU deployment
+    monitoring/    Evidently drift + Prometheus
+  apps/
+    api/           FastAPI gateway + PostGIS DB
+    web/           Next.js 15 + MapLibre frontend
+  configs/         Hydra/Lightning YAML configs
+  scripts/         DVC pipeline stage scripts
+  infra/           Docker, Helm, Grafana, Prometheus
+  tests/           Unit + integration smoke tests
+
+---------------------------------------------------------------
+DATA SOURCES (all free, no license required for research)
+---------------------------------------------------------------
+  Sentinel-2 L2A : Microsoft Planetary Computer (free, no auth)
+  Sentinel-1 GRD : Microsoft Planetary Computer (free, no auth)
+  ESA WorldCover : https://esa-worldcover.org (free)
+  Dynamic World  : Google Earth Engine (free account)
+  Crop yields    : https://data.gov.in (Indian govt open data)
+
+---------------------------------------------------------------
+  Built with: PyTorch · Lightning · MapLibre GL · FastAPI
+              Ray Serve · Celery · MLflow · W&B · DVC
+              PostgreSQL/PostGIS · MinIO · Evidently · Docker
+===============================================================
